@@ -44,9 +44,8 @@ python3 ocr01.py infer ocr01-weights.json 0
 - `ocr01.py` — Python baseline (train/infer)
 - `digits01.csv` — exported 0/1 digits dataset
 - `ocr01-weights.json` — reference trained weights
-- `article1.pdf` — article draft
 
 ## License
 
 - Code (`TinyK.c`, `ocr01.py`, `ocr01.k`): [MIT](LICENSE) © 2026 Laurent Thiry.
-- Article (`article1.pdf`) and dataset files (`digits01.csv`, `ocr01-data.k`, `ocr01-weights.json`): [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- Dataset files (`digits01.csv`, `ocr01-data.k`, `ocr01-weights.json`): [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

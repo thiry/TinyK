@@ -1,4 +1,0 @@
-- TinyK: a 478-line C interpreter for a compact K subset for array-oriented ML experiments.
-- Precise K language description with AI-oriented examples (MLP, autoencoder, CNN, RNN, attention).
-- Reproducible OCR case study: TinyK matches Python accuracy with smaller runtime footprint.
-- Transparent design: one value type, right-to-left evaluator, copying GC, 31 KB binary.
