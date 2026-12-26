@@ -48,4 +48,5 @@ python3 ocr01.py infer ocr01-weights.json 0
 
 ## License
 
-TODO: choose a license before public release (e.g. MIT for code, CC BY for data/article).
+- Code (`TinyK.c`, `ocr01.py`, `ocr01.k`): [MIT](LICENSE) © 2026 Laurent Thiry.
+- Article (`article1.pdf`) and dataset files (`digits01.csv`, `ocr01-data.k`, `ocr01-weights.json`): [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
