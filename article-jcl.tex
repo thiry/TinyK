@@ -1,0 +1,721 @@
+\documentclass[preprint,12pt]{elsarticle}
+
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{enumitem}
+
+\lstdefinelanguage{K}{
+  morekeywords={do},
+  sensitive=true,
+  morecomment=[l]{/},
+  morestring=[b]"
+}
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  frame=single,
+  breaklines=true,
+  showstringspaces=false,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  xleftmargin=1.5em,
+  framexleftmargin=1.2em
+}
+
+\journal{Journal of Computer Languages}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{TinyK: A Small K Interpreter for Transparent Array-Oriented Machine-Learning Experiments}
+
+\author[irimas]{Laurent Thiry}
+\ead{laurent.thiry@uha.fr}
+\affiliation[irimas]{organization={IRIMAS, Universite de Haute-Alsace},
+            city={Mulhouse},
+            country={France}}
+
+\begin{abstract}
+Machine-learning experiments are usually implemented in Python with large numerical stacks, which places the mathematical core of a model behind a general-purpose runtime and many dependencies. This article explores a complementary route inspired by the APL/K tradition: express numerical learning algorithms as array programs executed by a small interpreter. We present TinyK, a 478-line C interpreter for a compact K subset, and use it for a complete binary OCR experiment. We describe precisely the K subset supported by TinyK (atoms, lists, verbs, adverbs, right-to-left evaluation, indexing, functions, the counted loop \texttt{do}, and measurement primitives) and show how it expresses AI patterns: vector/matrix products, normalization, gradient steps, MLPs, autoencoders, convolutional windows, and recurrent updates. We summarize TinyK's construction from a minimal evaluator to a practical interpreter with signed literals, recursive mapping, line joining, and a two-semi-space copying garbage collector. A 64--8--1 MLP for digits 0 and 1 (scikit-learn 8$\times$8 digits) is implemented in Python and TinyK with identical initialization and hyperparameters. Both obtain the same result: MSE 0.023709, training accuracy 0.9867, test accuracy 0.9833. TinyK uses 50 model lines versus 120, runs in 2.0~s versus 2.85~s, uses 248~MB peak RSS versus 1.19~GB, and ships as a 31~KB binary depending only on \texttt{libc}/\texttt{libm}. TinyK does not replace optimized ML frameworks; it shows that a small array language makes small learning programs executable, inspectable, and portable.
+\end{abstract}
+
+\begin{keyword}
+array programming \sep K language \sep interpreter \sep machine learning \sep OCR \sep Python
+\end{keyword}
+
+\end{frontmatter}
+\section{Introduction}
+
+Python has become the default notation for machine-learning experiments. Its ecosystem provides convenient data loading, array libraries, visualization, and model frameworks. This convenience has a cost: even a small numerical experiment depends on a general-purpose language runtime, package managers, native extensions, and large frameworks. The mathematical object at the center of the experiment---a vector transformation, a loss, a gradient update---is often only a small part of the executed software stack.
+
+This article revisits an alternative path rooted in array programming. In the APL/K tradition, arrays are the primary values and programs are compositions of small operations over them \cite{iverson1962apl,iverson1980notation,whitneyk}. Instead of orchestrating numerical kernels from an external framework, the programmer writes the computation itself as an array expression. The question we examine is practical: can a very small K interpreter be sufficient to express and execute a real, small machine-learning task?
+
+We answer this question by constructing and using \emph{TinyK}, a 478-line C interpreter for a compact K subset. TinyK is not presented as a replacement for NumPy, scikit-learn, or PyTorch \cite{harris2020numpy,pedregosa2011scikit,paszke2019pytorch}. Its purpose is different: to make the language and execution model small enough to be read, modified, and trusted, while still being expressive enough for useful numerical experiments.
+
+The case study is binary OCR. We train a one-hidden-layer multilayer perceptron (MLP) to distinguish digits 0 and 1 from the Optical Recognition of Handwritten Digits dataset \cite{ucioptical}. The same task is implemented in plain Python and in K. The two implementations use the same dataset split, the same initial weights, and the same hyperparameters. This makes the comparison about notation, implementation substrate, and measured behavior rather than about model accuracy.
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=*]
+  \item A precise description of the K subset implemented by TinyK: data model, verbs, adverbs, indexing, user-defined functions, counted loops, and measurement primitives.
+  \item A set of AI-oriented examples showing how K expressions represent common learning patterns: scalar products, matrix products, normalization, gradient steps, MLP layers, autoencoders, convolutional windows, recurrent state updates, and attention-style selection.
+  \item A step-by-step summary of the TinyK implementation, explaining the technical choices that keep the interpreter small: one value type, an arena, right-to-left evaluation, ordinary C function pointers for verbs, recursive mapping, and a copying garbage collector.
+  \item A reproducible OCR experiment comparing TinyK and Python on the same MLP, with source code, data, weights, and measurements.
+\end{enumerate}
+
+\paragraph{Article organization.}
+Section~\ref{sec:related} positions the work. Section~\ref{sec:language} describes the TinyK language. Section~\ref{sec:ai} shows AI-oriented examples. Section~\ref{sec:implementation} summarizes the interpreter construction. Section~\ref{sec:ocr} details the OCR application and compares Python and TinyK. Section~\ref{sec:limits} discusses limits and validity. Section~\ref{sec:conclusion} concludes.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Array languages.}
+APL introduced the idea that a compact mathematical notation can be executable and that notation shapes thought \cite{iverson1962apl,iverson1980notation}. K continues this line with a terse ASCII syntax, right-to-left evaluation, and arrays as the central data structure \cite{whitneyk,borror2019k}. Modern open implementations such as ngn/k keep the language alive as a practical and experimental system \cite{ngnk}. TinyK follows this tradition but deliberately implements only a small subset needed for transparent numerical scripts.
+
+\paragraph{Array programming in scientific computing.}
+NumPy brought array notation to mainstream Python by exposing contiguous arrays and vectorized operations \cite{harris2020numpy}. Its success confirms the value of array expressions, but the execution model is split between Python code and compiled libraries. TinyK keeps the execution model in one small interpreter: the array language is not a library imported by a host language; it is the language being executed.
+
+\paragraph{Compiled and typed array languages.}
+Futhark demonstrates that a functional array language can be compiled to efficient parallel code, especially for GPUs \cite{henriksen2017futhark}. Remora explores static rank polymorphism for array-oriented programming \cite{slepak2014array}. These systems target safety, performance, or parallel execution. TinyK occupies a different point: interpretation, simplicity, and auditability over peak performance.
+
+\paragraph{Machine-learning frameworks.}
+Scikit-learn provides a broad Python toolkit for classical machine learning \cite{pedregosa2011scikit}. PyTorch provides tensor programming with automatic differentiation and efficient kernels for deep learning \cite{paszke2019pytorch}. Our baseline intentionally uses plain Python code for the MLP computation and scikit-learn only to load the digits dataset. The comparison therefore measures the cost of expressing a small model directly, not the performance of optimized tensor backends.
+
+\paragraph{Neural OCR baselines.}
+Backpropagation and multilayer networks are classical methods for pattern recognition and handwritten digit recognition \cite{rumelhart1986learning,lecun1998gradient}. The Optical Recognition of Handwritten Digits dataset is a standard small dataset derived from handwritten digits and distributed through UCI and scikit-learn \cite{ucioptical,pedregosa2011scikit}. It is appropriate here because it is real, small, and easy to package in an artifact.
+
+\paragraph{Small interpreters and memory management.}
+TinyK is also an exercise in language implementation. Its construction follows the tradition of small interpreters and syntax-directed evaluators \cite{schorre1964meta}. The copying garbage collector uses the classical two-semi-space idea: live objects are copied and the old space is reclaimed implicitly \cite{cheney1970,fenwick1970,jones2011gc}. This choice is simple and predictable, which is useful for a pedagogical interpreter.
+\section{The TinyK Language}
+\label{sec:language}
+
+TinyK implements a small K subset. The goal is not completeness; it is to provide the smallest set of constructs that makes array programs and small ML experiments readable and executable.
+
+\subsection{Values}
+
+Every value is either an atom, a list, a function, or a deferred expression used by \texttt{do}. Atoms are floating-point numbers internally, which allows integer and real arithmetic with the same operations. A vector is a list of atoms; a matrix is a list of row vectors. This uniform representation means that the same verbs work over scalars, vectors, and nested lists.
+
+\begin{lstlisting}[language=K,caption={Atoms, vectors and nested lists.}]
+1 2 3
+(1 2;3 4)
+# (10 20 30 40)
+\end{lstlisting}
+
+The first expression is a three-element vector. The second is a 2$\times$2 matrix represented as a list of two rows. The third returns the length 4.
+
+\subsection{Right-to-left evaluation}
+
+TinyK follows the K rule: expressions are evaluated from right to left. There is no algebraic precedence table. This rule is compact to implement and uniform to read once learned.
+
+\begin{lstlisting}[language=K,caption={Right-to-left evaluation.}]
+2*3+4      / 2*(3+4) = 14
+10-2-3     / 10-(2-3) = 11
+\end{lstlisting}
+
+The comments use \texttt{/} followed by a space, as in K scripts.
+
+\subsection{Verbs}
+
+A verb is an operation. A monadic verb takes one right argument; a dyadic verb takes a left and a right argument. TinyK provides the verbs summarized in Table~\ref{tab:verbs}.
+
+\begin{table}[t]
+\centering
+\caption{Main TinyK verbs.}
+\label{tab:verbs}
+\small
+\begin{tabular}{lll}
+\toprule
+Verb & Monadic & Dyadic \\
+\midrule
+\texttt{+} & identity & addition \\
+\texttt{-} & negation & subtraction \\
+\texttt{*} & first & multiplication \\
+\texttt{\%} & -- & division \\
+\texttt{|} & absolute value & maximum / or-like max \\
+\texttt{\&} & -- & minimum \\
+\texttt{< > =} & -- & comparisons (0/1) \\
+\texttt{\#} & count & reshape-like take/group in this subset \\
+\texttt{!} & iota & modulo/indexing helper \\
+\texttt{,} & enlist & concatenation \\
+\texttt{\^{}} & square root & -- \\
+\texttt{?} & -- & find/index \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A key property is that scalar verbs extend to arrays. The same \texttt{+} that adds two numbers also adds vectors element by element.
+
+\begin{lstlisting}[language=K,caption={Scalar and vector verbs.}]
+1+2 3 4
+(1 2 3) * (4 5 6)
+0.1 + 0.9 * (0 < -2 0 3)
+\end{lstlisting}
+
+The last line is typical in neural code: it computes a leaky ReLU mask. The comparison \texttt{0 < x} returns 0 or 1 values, which are then combined arithmetically.
+
+\subsection{Adverbs}
+
+An adverb modifies a verb or function. TinyK implements the essential ones:
+
+\begin{itemize}[leftmargin=*]
+  \item \texttt{f/ x} (over/fold): reduces a list by applying \texttt{f} repeatedly.
+  \item \texttt{f\textbackslash{} x} (scan): returns the successive partial reductions.
+  \item \texttt{f' x} (each): applies \texttt{f} to each element.
+  \item \texttt{f'[x;y]} (each-pair): applies \texttt{f} to corresponding elements of \texttt{x} and \texttt{y}.
+\end{itemize}
+
+\begin{lstlisting}[language=K,caption={Adverbs.}]
++/ 1 2 3 4          / 10
++\ 1 2 3 4          / 1 3 6 10
+{x*x}' 1 2 3        / 1 4 9
+{x+y}'[1 2;10 20]   / 11 22
+\end{lstlisting}
+
+Adverbs are what make the notation compact. A dot product is not a loop; it is \texttt{+/ x*y}. A row-wise matrix operation is not a loop either; it is \texttt{f' rows}.
+
+\subsection{Indexing}
+
+Lists are indexed by integers. Negative indexing is supported in the usual K style. TinyK also supports indexing by list and a simple column form \texttt{x[;j]} for matrices represented as lists of rows.
+
+\begin{lstlisting}[language=K,caption={Indexing.}]
+a:(10 20 30;40 50 60)
+a[1]      / row 1: 40 50 60
+a[;1]     / column 1: 20 50
+\end{lstlisting}
+
+Column indexing matters for matrix multiplication: the expression \texttt{b[;j]} selects column \texttt{j} of matrix \texttt{b}.
+
+\subsection{Variables and functions}
+
+Assignment uses \texttt{:}. A name stores a value in the global environment.
+
+\begin{lstlisting}[language=K,caption={Assignment and functions.}]
+x:3
+sqr:{[x] x*x}
+sqr 5      / 25
+\end{lstlisting}
+
+A function is written as \texttt{\{[args] body\}}. TinyK also accepts implicit arguments \texttt{x}, \texttt{y}, and \texttt{z}. Functions are values: they can be passed to adverbs such as each.
+
+\begin{lstlisting}[language=K,caption={A row-wise matrix-vector product.}]
+dot:{[a;b] +/ a*b}
+mv:{[M;v] {[a;b] dot[a;b]}'[M;,v]}
+mv[(1 2 3;4 5 6); (7 8 9)]
+\end{lstlisting}
+
+The result is \texttt{(50 122)}. The body of \texttt{mv} reads directly: apply dot to each row of \texttt{M} and the vector \texttt{v}.
+
+\subsection{Counted loops and instrumentation}
+
+Array style removes many loops, but training a model still needs repeated epochs. TinyK provides a counted loop:
+
+\begin{lstlisting}[language=K,caption={Counted loop.}]
+n:0
+do[5; n:n+1]
+n      / 5
+\end{lstlisting}
+
+The loop evaluates its body \texttt{n} times and returns the last value. For measurement, TinyK exposes \texttt{\_t}, a monotonic clock in seconds, and \texttt{\_s}, a vector containing user CPU time, system CPU time, minor page faults, and maximum resident set size.
+
+\begin{lstlisting}[language=K,caption={Measurement primitives.}]
+t0:_t
+/ ... computation ...
+dt:_t-t0
+s:_s
+\end{lstlisting}
+
+These primitives are ordinary expressions. They make benchmarks part of the program rather than an external script convention.
+\section{K for AI-Oriented Computations}
+\label{sec:ai}
+
+This section illustrates why the TinyK subset is useful for AI workloads. The examples are small, but they cover the algebraic patterns found in the OCR case study and in the companion mini-K notes: linear regression, classification, autoencoders, convolution, recurrence, and attention-like selection.
+
+\subsection{Vector and matrix computation}
+
+The scalar product is the basic building block of linear models:
+
+\begin{lstlisting}[language=K,caption={Dot product and matrix-vector product.}]
+dot:{[a;b] +/ a*b}
+mv:{[M;v] {[a;b] dot[a;b]}'[M;,v]}
+\end{lstlisting}
+
+A matrix product can be written by iterating over rows and columns:
+
+\begin{lstlisting}[language=K,caption={Matrix product.}]
+mm:{[A;B] {[r] {[j] +/ r * B[;j]}' !#B[0]}' A}
+mm[(1 2 3;4 5 6); (7 8;9 10;11 12)]
+/ (58 64; 139 154)
+\end{lstlisting}
+
+The expression states the mathematics directly: for each row \texttt{r} of \texttt{A}, and for each column index \texttt{j} of \texttt{B}, compute the sum of products.
+
+\subsection{Normalization and loss}
+
+Data normalization is also an array expression. For a vector \texttt{x}:
+
+\begin{lstlisting}[language=K,caption={Normalization and MSE.}]
+avg:{[x] (+/x)%#x}
+sqr:{[x] x*x}
+mse:{[y;yt] avg sqr y-yt}
+\end{lstlisting}
+
+The same pattern scales to matrices because arithmetic is recursive over nested lists. In the OCR experiment, \texttt{sqr} and \texttt{avg} are used exactly in this form.
+
+\subsection{A gradient step as state transition}
+
+A training iteration can be represented as a function from state to state. For linear regression, a state is the current weight. The following integer-scaled example uses the same pattern as the mini-K teaching notes:
+
+\begin{lstlisting}[language=K,caption={One gradient step by repeated application.}]
+S:100
+X:100 200 300
+Y:200 400 600
+pred:{[v] (v*X)%S}
+step:{[v] e:(pred v)-Y; v-((+/X*e)%28000)}
+30 step/ 0
+\end{lstlisting}
+
+The important K idiom is \texttt{n step/ w0}: apply \texttt{step} \texttt{n} times starting from \texttt{w0}. The learning process is an explicit state transition, not a hidden control structure.
+
+\subsection{A perceptron and a tiny MLP}
+
+A perceptron computes an affine score and a threshold. In TinyK, the score is a dot product:
+
+\begin{lstlisting}[language=K,caption={Linear score.}]
+score:{[w;x] (+/w*x)%S}
+class:{[s] ~(s<0)}
+\end{lstlisting}
+
+A multilayer perceptron is the same idea composed twice. The OCR model uses a hidden layer with leaky ReLU:
+
+\begin{lstlisting}[language=K,caption={MLP primitives used by the OCR model.}]
+relu:{[x] x|0.1*x}
+drelu:{[x] 0.1+0.9*(0<x)}
+fwd:{[Xb;W1;W2] Z1:{[r] mv[W1;r]}'Xb; H:relu'Z1; Hb:{[r] r,1.0}'H;
+  Z2:{[r] dot[r;W2]}'Hb; (Z2;Z1;Hb)}
+\end{lstlisting}
+
+The function names correspond to the usual mathematical objects: \texttt{Z1} is the pre-activation, \texttt{H} the hidden activation, \texttt{Hb} the hidden vector with bias, and \texttt{Z2} the output.
+
+\subsection{Autoencoder}
+
+An autoencoder compresses and reconstructs its input. In the companion mini-K2 AI examples, the encoder and decoder are linear maps trained or assembled as compositions of regressions. The K shape is:
+
+\begin{lstlisting}[language=K,caption={Autoencoder shape.}]
+enc:{[x] mv[We;x]}
+dec:{[h] mv[Wd;h]}
+rec:{[x] dec enc x}
+\end{lstlisting}
+
+The point is not that this one-line autoencoder is a full training framework; it shows that the architecture is a function composition over arrays.
+
+\subsection{Convolution as shared weights over windows}
+
+A one-dimensional convolution applies the same small kernel to every window. With vector indexing, windows can be built as \texttt{s[x+!k]} and scored by a dot product:
+
+\begin{lstlisting}[language=K,caption={1D convolutional score.}]
+win:{[s;x] s[x+!3]}
+dotw:{[k;w] +/k*w}
+map:{[k;s] {[i] dotw[k;win[s;i]]}' !((#s)-2)}
+\end{lstlisting}
+
+This is the same algebraic pattern as the dense layer: a dot product. The difference is data organization. A CNN shares the kernel across positions; a dense layer uses independent weights.
+
+\subsection{Recurrence as explicit state}
+
+A recurrent network carries a hidden state. In K, the state can be an explicit tuple and the transition a function:
+
+\begin{lstlisting}[language=K,caption={Recurrent state transition.}]
+rstep:{[st] h:st[0]; t:st[1]; u:U[t];
+  hp:(+/ar*(u;h))%S; y:(+/wr*hp)%S; (hp;((t+1)!#U);y)}
+7 rstep/ (0 0 0)
+\end{lstlisting}
+
+This form makes the memory visible. The hidden state \texttt{h} is not buried inside an object; it is part of the value passed from one step to the next.
+
+\subsection{Attention as content-addressed selection}
+
+The same array primitives also express attention-like selection. Given a query \texttt{q}, keys \texttt{K}, and values \texttt{V}, the core computation is a score for each key followed by a weighted sum:
+
+\begin{lstlisting}[language=K,caption={Attention-like weighted selection.}]
+scores:{[q;K] {[k] +/q*k}' K}
+wsum:{[w;V] +/ {[a;b] a*b}'[w;V]}
+att:{[q;K;V] wsum[scores[q;K];V]}
+\end{lstlisting}
+
+This is not a full transformer implementation, but it isolates the essential dataflow: compare a query to keys, then aggregate values. The pedagogical value is that the same verbs (\texttt{+}, \texttt{*}, \texttt{/}, each) move from linear algebra to modern sequence models.
+\section{Building TinyK}
+\label{sec:implementation}
+
+TinyK is designed as a small but complete path from text to value. The implementation is summarized here in the same order as the detailed construction manual \texttt{K-tuto.org}: data representation, parsing, evaluation, functions, extensions, and memory management.
+
+\subsection{One value type and one arena}
+
+The central design choice is to represent all runtime values with one C structure:
+
+\begin{lstlisting}[language=C,caption={The TinyK value type.}]
+typedef struct V {
+  int t; double n; int len, np;
+  struct V **a; char *body; char prm[3][16];
+} V;
+\end{lstlisting}
+
+The \texttt{t} field distinguishes atoms, lists, functions, and deferred expressions. Atoms use \texttt{n}; lists use \texttt{len} and \texttt{a}; functions store their source text and parameter names. A matrix is a list of lists, so no special matrix type is needed.
+
+Values are allocated in fixed arenas:
+
+\begin{lstlisting}[language=C,caption={Arenas and allocators.}]
+#define MAXV 1200000
+static V pool[2][MAXV], zero;
+static V *kids[2][MAXV];
+static int np, nk, sp;
+\end{lstlisting}
+
+The allocator \texttt{S(x)} creates a scalar and \texttt{L(a,n)} creates a list by copying \texttt{n} pointers into the \texttt{kids} arena. Allocation is therefore pointer bumping, not a general-purpose heap. This keeps the runtime simple and predictable.
+
+\subsection{Environments as flat arrays}
+
+The global environment is two parallel arrays:
+
+\begin{lstlisting}[language=C,caption={Global environment.}]
+static char *nm[64];
+static V *vl[64];
+static int nv;
+\end{lstlisting}
+
+\texttt{get} searches names from right to left, so a recent binding shadows an older one. \texttt{set} updates an existing name or appends a new one. This is enough for global variables and for simple function calls where parameters are temporarily bound.
+
+\subsection{Verbs as ordinary C functions}
+
+Arithmetic and structural operations are implemented as small C functions and stored in a table:
+
+\begin{lstlisting}[language=C,caption={Verb table.}]
+typedef V *(*Op)(V*, V*);
+static V *add(V*x,V*y){ return S(x->n+y->n); }
+static V *mul(V*x,V*y){ return S(x->n*y->n); }
+typedef struct { char c; Op dy, mon; } Verb;
+static Verb vb[]={{'+',add,0},{'*',mul,0},{'-',sub,neg}, ...};
+\end{lstlisting}
+
+The evaluator does not contain one special case per operator. It looks up the verb and applies it. This makes the interpreter easy to extend: adding a primitive means adding a function and a table entry.
+
+\subsection{Generic mapping, fold, and scan}
+
+The scalar verbs become array verbs through generic combinators:
+
+\begin{lstlisting}[language=C,caption={Recursive map2 and fold.}]
+static V *map2(Op f, V *x, V *y){
+  if(!x->t && !y->t) return f(x,y);
+  int nx=x->t?x->len:1, ny=y->t?y->len:1, n=nx>ny?nx:ny;
+  V *b[4096];
+  for(int i=0;i<n;i++) b[i]=map2(f,at(x,i),at(y,i));
+  return L(b,n);
+}
+static V *fold(Op f, V *x){
+  if(!x->t) return x;
+  V *r=x->a[0];
+  for(int i=1;i<x->len;i++) r=map2(f,r,x->a[i]);
+  return r;
+}
+\end{lstlisting}
+
+The recursive \texttt{map2} is an important implementation detail. It allows scalar broadcasting over nested lists, which is needed for expressions such as multiplying a matrix by a scalar or combining vectors of matrices during training.
+
+\subsection{Right-to-left parser and evaluator}
+
+TinyK uses a hand-written parser/evaluator rather than a parser generator. The \texttt{expr} function first collects prefix verbs, then parses an atom, then applies postfix/indexing and an optional infix verb by evaluating the right-hand side recursively. Because the right side is parsed by a recursive call, right-to-left association is obtained naturally.
+
+A compacted example of the core structure is:
+
+\begin{lstlisting}[language=C,caption={Core evaluation shape.}]
+static V *expr(char st){
+  char pf[8][2]; int pn=0;
+  while(isverb(*src) && not_minus_number()) collect_prefix();
+  if(pn){ V *x=expr(st); apply_prefixes(); return x; }
+  V *x=atom(st);
+  while(has_postfix()) x=apply_postfix(x);
+  if(isverb(*src)){ char c=*src++; char a=maybe_adv(); 
+    x=verb(c,a,x,expr(st)); }
+  return x;
+}
+\end{lstlisting}
+
+The actual code also handles indexing, each-pairs, assignment, comments, and spacing. The key point is that the control structure of the evaluator is almost the same as the semantic rule of the language.
+
+\subsection{Functions and \texttt{do}}
+
+A user function stores parameter names and a body string. Calling a function binds \texttt{x}, \texttt{y}, \texttt{z}, and explicit parameters, evaluates the body, and restores the previous environment size.
+
+The counted loop \texttt{do[n;body]} is implemented as a small special form. It parses the count, extracts the body by bracket matching, stores it as a deferred expression, and evaluates it \texttt{n} times:
+
+\begin{lstlisting}[language=C,caption={Counted loop implementation.}]
+if(!strcmp(id,"do") && *src=='['){
+  src++; V *n=expr(st); if(*src==';') src++;
+  const char *b=src; int d=1;
+  while(*src && d){ if(*src=='[') d++; if(*src==']') d--; if(d) src++; }
+  V *f=alloc_expr_copy(b,src);
+  if(*src==']') src++; int ne=(int)n->n;
+  V *r=&zero; for(int i=0;i<ne;i++){ gc(); eval_saved_body(); }
+  return r;
+}
+\end{lstlisting}
+
+The integer count \texttt{ne} is cached before the loop because garbage collection may move values. The loop also triggers \texttt{gc()} at each iteration.
+
+\subsection{Copying garbage collector}
+
+The OCR training loop creates many temporary arrays. A fixed arena without reclamation is sufficient for short scripts, but not for 200 epochs of gradient descent. TinyK therefore uses a two-semi-space copying collector.
+
+\begin{lstlisting}[language=C,caption={Copying GC.}]
+static V *gcopy(V *v){
+  if(!v || v==&zero) return v;
+  int oi=(int)(v-pool[sp]);
+  if(oi>=0 && oi<np && fwdmap[oi]) return fwdmap[oi];
+  V *w=&pool[sp^1][np++]; *w=*v; fwdmap[oi]=w;
+  if(v->t==1){ copy_children(w); }
+  return w;
+}
+static void gc(void){
+  if(np<MAXV/2) return;
+  reset_forwarding(); np=0; nk=0;
+  for(int i=0;i<nv;i++) vl[i]=gcopy(vl[i]);
+  sp^=1;
+}
+\end{lstlisting}
+
+The roots are the global variables \texttt{vl[0..nv-1]}. Live values are copied to the inactive semi-space; dead temporaries are left behind and disappear when the spaces are swapped. This is simple and sufficient for the workload, at the cost of a fixed memory footprint.
+
+\subsection{Practical extensions}
+
+Several small extensions were necessary for the OCR experiment:
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Signed literals.} A number may begin with \texttt{-} when it appears in a numeric position; otherwise \texttt{-} remains negation/subtraction.
+  \item \textbf{Recursive \texttt{map2}.} Nested list broadcasting is required for matrix/scalar and matrix/matrix operations.
+  \item \textbf{Line joining.} Lines are joined while braces or brackets are unbalanced, allowing multi-line functions and \texttt{do} bodies.
+  \item \textbf{Measurement.} \texttt{\_t} reads a monotonic clock; \texttt{\_s} exposes CPU time, minor faults, and maximum RSS.
+\end{itemize}
+
+These extensions did not require a new architecture. They fit into the existing parser, value model, and evaluator.
+\section{Case Study: Binary OCR in Python and TinyK}
+\label{sec:ocr}
+
+The case study compares two implementations of the same learning task. The goal is not to reach state-of-the-art digit recognition; it is to evaluate whether TinyK can express and run a real neural program and to compare the resulting artifact with a plain Python version.
+
+\subsection{Dataset}
+
+We use the Optical Recognition of Handwritten Digits dataset available through scikit-learn \cite{ucioptical,pedregosa2011scikit}. Each sample is an 8$\times$8 image with integer pixel values from 0 to 16. We keep only classes 0 and 1, giving 180 images of each class.
+
+Pixels are normalized to $[0,1]$ by dividing by 16. The split is deterministic:
+
+\begin{itemize}[leftmargin=*]
+  \item training set: 150 zeros and 150 ones, 300 samples;
+  \item test set: 30 zeros and 30 ones, 60 samples.
+\end{itemize}
+
+The deterministic split is important for reproducibility and for comparing Python and K on the same input.
+
+\subsection{Model}
+
+The model is a fully connected MLP with one hidden layer:
+\begin{equation}
+z_1 = W_1 x + b_1,\qquad h = \phi(z_1),\qquad \hat{y} = w_2^\top h + b_2,
+\end{equation}
+where $\phi$ is the leaky ReLU
+\begin{equation}
+\phi(z)=\max(z,0.1z).
+\end{equation}
+
+The hidden layer has 8 units. The output is a single scalar. The loss is mean squared error:
+\begin{equation}
+E = \frac{1}{n}\sum_{i=1}^{n} (\hat{y}_i-y_i)^2.
+\end{equation}
+
+The network has 529 parameters: $64\times 8$ hidden weights, 8 hidden biases, 8 output weights, and 1 output bias. Training uses full-batch gradient descent for 200 epochs with learning rate 0.15.
+
+\subsection{Deterministic initialization}
+
+Both implementations use the same initial weights. The weights are generated from the logistic sequence
+\begin{equation}
+u_{k+1}=4u_k(1-u_k), \qquad u_0=0.123,
+\end{equation}
+mapped to $[-0.5,0.5]$. The generated sequence is exported as \texttt{WS} in \texttt{ocr01-data.k} and generated identically in \texttt{ocr01.py}. This removes random initialization as a source of difference.
+
+\subsection{Python implementation}
+
+The Python implementation is \texttt{ocr01.py}. It uses plain Python lists and loops for matrix operations and uses scikit-learn only to load the digits dataset. It has two modes:
+
+\begin{lstlisting}[language=bash,caption={Python execution modes.}]
+python3 ocr01.py
+python3 ocr01.py infer ocr01-weights.json 0
+\end{lstlisting}
+
+The training mode prints initial and final MSE, train and test accuracy, training time, and peak RSS. It also saves the trained weights as JSON.
+
+\subsection{TinyK implementation}
+
+The TinyK version is split into two files:
+\begin{itemize}[leftmargin=*]
+  \item \texttt{ocr01-data.k}: dataset matrices \texttt{X}, \texttt{Y}, \texttt{Xt}, \texttt{Yt} and initial weights \texttt{WS}.
+  \item \texttt{ocr01.k}: model definition and training loop.
+\end{itemize}
+
+The core model code is:
+
+\begin{lstlisting}[language=K,caption={TinyK MLP model (excerpt).}]
+sqr:{[x] x*x}
+avg:{[x] (+/x)%#x}
+relu:{[x] x|0.1*x}
+drelu:{[x] 0.1+0.9*(0<x)}
+dot:{[a;b] +/ a*b}
+mv:{[M;v] {[a;b] dot[a;b]}'[M;,v]}
+scale:{[a;b] a*b}
+sumrows:{[D;M] (+/ scale'[D;M])%#M}
+fwd:{[Xb;W1;W2]
+  Z1:{[r] mv[W1;r]}'Xb
+  H:relu' Z1
+  Hb:{[r] r,1.0}'H
+  Z2:{[r] dot[r;W2]}'Hb
+  (Z2;Z1;Hb)}
+\end{lstlisting}
+
+The training loop is explicit:
+
+\begin{lstlisting}[language=K,caption={Training loop (excerpt).}]
+do[epochs;
+  O:fwd[Xb;W1;W2]
+  Z2:O[0]; Z1:O[1]; Hb:O[2]
+  D:Z2-Y
+  dW2:sumrows[2.0*D;Hb]
+  dH:{[z] z * (-1_ W2)}' (2.0*D)
+  dZ1:(drelu' Z1)*dH
+  dW1:{[c] sumrows[c;Xb]}' (+: dZ1)
+  W1:W1-lr*dW1
+  W2:W2-lr*dW2]
+\end{lstlisting}
+
+This code is close to the mathematical description. \texttt{+: dZ1} transposes the hidden gradient matrix, and \texttt{sumrows} computes batch-averaged weight gradients by summing scaled rows.
+
+\subsection{Numerical parity check}
+
+Before running 200 epochs, we checked one training epoch against Python by comparing the gradients. The values matched for the representative quantities \texttt{dW2}, \texttt{dH[0]}, \texttt{dZ1[0]}, and \texttt{dW1[0]}. This gives confidence that the K implementation computes the same backpropagation as the Python baseline.
+
+\subsection{Results}
+
+Table~\ref{tab:results} reports the measured results on the same machine.
+
+\begin{table}[t]
+\centering
+\caption{Binary OCR comparison on the same deterministic task.}
+\label{tab:results}
+\small
+\begin{tabular}{lrr}
+\toprule
+Criterion & Python & TinyK \\
+\midrule
+Initial MSE & 0.976502 & 0.9765 \\
+Final MSE & 0.0237088 & 0.0237087 \\
+Train accuracy & 0.9867 & 0.986667 \\
+Test accuracy & 0.9833 & 0.983333 \\
+Training time & 2.85 s & 2.00 s \\
+Peak RSS & 1,220,288 KB & 247,900 KB \\
+Model code & 120 lines & 50 lines \\
+Runtime & Python+NumPy+sklearn & 31 KB binary \\
+Interpreter/core & Python ecosystem & 478 lines C \\
+External dependency & Python packages & libc/libm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The outputs are numerically equivalent: both versions classify 296/300 training samples and 59/60 test samples correctly. The TinyK run is slightly faster in this implementation and uses much less resident memory.
+
+\subsection{Expressiveness comparison}
+
+The Python version is readable and explicit, but it contains infrastructure code: data loading, matrix helper functions, gradient loops, timing, JSON serialization, and command-line mode handling. This is normal for Python scripts.
+
+The TinyK version separates concerns differently. Data is stored as K values, and the model is almost only mathematics. For example, the leaky ReLU and its derivative are one line each:
+
+\begin{lstlisting}[language=K,caption={Activation functions in K.}]
+relu:{[x] x|0.1*x}
+drelu:{[x] 0.1+0.9*(0<x)}
+\end{lstlisting}
+
+The equivalent Python code is also simple, but the K version keeps the expression close to vector notation and composes naturally with \texttt{each}. The strongest contrast appears in matrix operations: \texttt{mv}, \texttt{sumrows}, and transposition \texttt{+:} avoid explicit indexing loops in the model code.
+
+This does not mean that K is universally clearer. K notation is dense and requires practice. The advantage is that, once the small vocabulary is known, the code exposes the numerical structure with little ceremony.
+
+\subsection{Size and embedded relevance}
+
+The size comparison is important for constrained environments. The TinyK executable is 31~KB and depends only on \texttt{libc} and \texttt{libm}. The Python baseline required a Python interpreter and scientific packages amounting to roughly 560~MB of installed software on the test machine.
+
+TinyK has an explicit memory cost: its static arenas are about 229~MB in the current configuration. This is large for small embedded systems but transparent and configurable. Reducing \texttt{MAXV} or using a smaller model changes the footprint directly. The relevant point is that the execution substrate is small, auditable, and free from a large package runtime.
+\section{Discussion, Limits, and Validity}
+\label{sec:limits}
+
+\subsection{What the experiment shows}
+
+The experiment shows that a small K subset is sufficient to implement a real training loop, not only vector one-liners. The TinyK program covers data representation, forward computation, backpropagation, parameter updates, evaluation, and measurement. The result is numerically equivalent to the Python baseline for the chosen task.
+
+The experiment also shows a practical trade-off. Python gives immediate access to an ecosystem. TinyK gives a small execution core and a notation close to array algebra. For small, inspectable numerical experiments, the second option can be attractive.
+
+\subsection{Limits of TinyK}
+
+TinyK is intentionally minimal:
+\begin{itemize}[leftmargin=*]
+  \item no string or symbol type beyond basic source handling;
+  \item no exceptions or rich diagnostics;
+  \item fixed temporary buffers in some list-building operations (4096 elements);
+  \item a fixed 1.2M-value semi-space arena;
+  \item no modules, namespaces, or standard library;
+  \item no automatic differentiation;
+  \item no SIMD, BLAS, GPU, or parallel runtime.
+\end{itemize}
+
+The garbage collector copies only global environment roots. This is adequate for the current top-level training style but would need to be generalized for deeper host integration.
+
+\subsection{Threats to validity}
+
+The benchmark is a small binary OCR task. Larger datasets, deeper networks, or multi-class outputs would stress memory management and performance differently. The Python baseline is plain Python with scikit-learn used for data loading; a NumPy-vectorized or PyTorch implementation would likely be faster and would change the comparison. The reported time is a local measurement on one Linux machine and should be interpreted as an order-of-magnitude observation, not a universal performance ranking.
+
+The memory comparison mixes two notions: runtime dependency footprint and peak resident set size. We report both because they matter in different contexts. A small embedded target may care primarily about binary size and dependency closure; a desktop user may care about RSS and package installation size.
+
+\subsection{Why this still matters}
+
+Despite these limits, the result is useful. It demonstrates a complete path from language design to a measured ML application with a small code base. The interpreter can be read in one sitting, modified locally, and recompiled with a single C compiler command. That property is difficult to obtain with mainstream ML stacks.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented TinyK, a 478-line C interpreter for a compact K subset, and used it to implement binary OCR with a 64--8--1 MLP. The article described the language supported by TinyK, showed how its verbs and adverbs express common AI patterns, and summarized the implementation choices that keep the interpreter small: one value type, flat arenas, ordinary C functions for verbs, right-to-left evaluation, recursive mapping, and a copying garbage collector.
+
+The OCR case study provides a concrete comparison with Python. Both implementations solve the same task with the same result, but the TinyK version uses a much smaller runtime, a smaller model source file, and a transparent execution model. The main benefit is therefore not only speed or memory; it is the ability to keep the language, the program, and the measurements in a small, inspectable artifact.
+
+Future work includes array bounds beyond fixed temporary buffers, better error reporting, a safer root model for the garbage collector, optional vectorized native kernels, and larger case studies such as multi-class OCR or small convolutional networks.
+
+\section*{Artifact Availability}
+
+The artifact is available at \url{https://github.com/thiry/TinyK}. It contains \texttt{TinyK.c}, \texttt{ocr01.k}, \texttt{ocr01-data.k}, \texttt{ocr01.py}, \texttt{digits01.csv}, \texttt{ocr01-weights.json}, and the article sources. The OCR experiment can be reproduced with:
+
+\begin{lstlisting}[language=bash]
+cc -O2 -Wall -Wextra -std=c99 -o tinyk TinyK.c -lm
+./tinyk ocr01-data.k ocr01.k
+python3 ocr01.py
+\end{lstlisting}
+
+\section*{Declaration of Competing Interest}
+
+The author declares no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{AI Assistance Declaration}
+
+The author used an AI coding assistant to help edit LaTeX, organize experiments, and check repository files. The technical content, code, measurements, and claims were reviewed by the author.
+
+\bibliographystyle{elsarticle-num}
+\bibliography{article-jcl}
+
+\end{document}

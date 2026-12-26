@@ -1,0 +1,12 @@
+Dear Editors of the Journal of Computer Languages,
+
+Please consider our manuscript, "TinyK: A Small K Interpreter for Transparent Array-Oriented Machine-Learning Experiments," for publication in the Journal of Computer Languages.
+
+The paper presents TinyK, a 478-line C interpreter for a compact K subset, and shows how this small array language can express and execute a real machine-learning experiment. It provides a precise description of the supported K language, AI-oriented programming examples, a step-by-step summary of the interpreter implementation, and a reproducible OCR comparison with Python. The results show equivalent accuracy on the binary digits task, with a much smaller execution substrate.
+
+This manuscript fits COLA's scope on the design, implementation, and use of computer languages and interpreters. It is original work, not under consideration elsewhere.
+
+Sincerely,
+Laurent Thiry
+IRIMAS, Universite de Haute-Alsace, Mulhouse, France
+laurent.thiry@uha.fr
