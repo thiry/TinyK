@@ -29,7 +29,7 @@ test accuracy
 
 ## Run the Python baseline
 
-Requires Python 3 and scikit-learn (only for dataset loading).
+Requires Python 3 (standard library only; `digits01.csv` is a pre-exported subset of the scikit-learn digits dataset).
 
 ```sh
 python3 ocr01.py

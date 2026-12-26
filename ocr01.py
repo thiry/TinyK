@@ -65,12 +65,14 @@ def train():
         W2 = [W2[k] - LR * dW2[k] for k in range(OUT)]
     dt = time.perf_counter() - t0
     E1, *_ = forward(Xtr, Ytr, W1, W2)
-    _, _, _, Hbt = forward(Xte, Yte, W1, W2) if False else (0, 0, 0, 0)
     def acc(X, Y):
         _, _, _, Hb = forward(X, Y, W1, W2)
         pred = [1.0 if dot(h, W2) >= 0.5 else 0.0 for h in Hb]
         return sum(p == y for p, y in zip(pred, Y)) / len(Y)
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    try:
+        rss = int(next(l for l in open('/proc/self/status') if l.startswith('VmHWM:')).split()[1])
+    except (OSError, StopIteration):
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     json.dump({'W1': W1, 'W2': W2}, open(WEIGHTS, 'w'))
     print(f'initial error          {E0:.6g}')
     print(f'final error            {E1:.6g}')
