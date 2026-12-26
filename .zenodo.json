@@ -1,0 +1,22 @@
+{
+  "upload_type": "software",
+  "title": "TinyK: A Small K Interpreter for Array-Oriented Machine-Learning Experiments",
+  "creators": [
+    {
+      "name": "Thiry, Laurent",
+      "affiliation": "IRIMAS, Universite de Haute-Alsace, Mulhouse, France"
+    }
+  ],
+  "description": "TinyK is a 478-line C interpreter for a compact K subset, with a reproducible binary OCR experiment (digits 0 vs 1, 64-8-1 MLP) implemented in both K and plain Python. Code is MIT licensed; dataset files (digits01.csv, ocr01-data.k, ocr01-weights.json) are CC BY 4.0.",
+  "access_right": "open",
+  "license": "MIT",
+  "keywords": [
+    "K language",
+    "array programming",
+    "interpreter",
+    "machine learning",
+    "OCR",
+    "Python"
+  ],
+  "version": "1.0.0"
+}

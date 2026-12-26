@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "TinyK: A Small K Interpreter for Array-Oriented Machine-Learning Experiments"
+type: software
+authors:
+  - family-names: Thiry
+    given-names: Laurent
+    email: laurent.thiry@uha.fr
+    affiliation: "IRIMAS, Universite de Haute-Alsace, Mulhouse, France"
+repository-code: "https://github.com/thiry/TinyK"
+url: "https://github.com/thiry/TinyK"
+license: MIT
+version: 1.0.0
+date-released: 2026-12-26
+keywords:
+  - K language
+  - array programming
+  - interpreter
+  - machine learning
+  - OCR
+abstract: "TinyK is a 478-line C interpreter for a compact K subset, together with a reproducible binary OCR experiment (digits 0 vs 1, 64-8-1 MLP) implemented in both K and plain Python."
