@@ -45,6 +45,12 @@ python3 ocr01.py infer ocr01-weights.json 0
 - `digits01.csv` — exported 0/1 digits dataset
 - `ocr01-weights.json` — reference trained weights
 
+## Artifact
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25651909.svg)](https://doi.org/10.5281/zenodo.25651909)
+
+Archived release (v1.0.0): https://doi.org/10.5281/zenodo.25651909
+
 ## License
 
 - Code (`TinyK.c`, `ocr01.py`, `ocr01.k`): [MIT](LICENSE) © 2026 Laurent Thiry.
