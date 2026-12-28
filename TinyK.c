@@ -18,10 +18,10 @@ static V *vl[64];
 static int nv;
 static const char *src;
 
-static V *S(double x){ if(np>=MAXV||nk>=MAXV){ fprintf(stderr,"K: arena pleine\n"); exit(1); } V *v=&pool[sp][np++]; v->t=0; v->n=x; return v; }
-static V *L(V **a, int n){ if(np>=MAXV||nk+n>=MAXV){ fprintf(stderr,"K: arena pleine\n"); exit(1); } V *v=&pool[sp][np++]; v->t=1; v->len=n; v->a=&kids[sp][nk]; nk+=n; memcpy(v->a,a,n*sizeof(V*)); return v; }
+static V *S(double x){ if(np>=MAXV||nk>=MAXV){ fprintf(stderr,"K: espace de valeurs plein\n"); exit(1); } V *v=&pool[sp][np++]; v->t=0; v->n=x; return v; }
+static V *L(V **a, int n){ if(np>=MAXV||nk+n>=MAXV){ fprintf(stderr,"K: espace de valeurs plein\n"); exit(1); } V *v=&pool[sp][np++]; v->t=1; v->len=n; v->a=&kids[sp][nk]; nk+=n; memcpy(v->a,a,n*sizeof(V*)); return v; }
 static V *F(const char *b, int pn, char (*p)[16]){
-  if(np>=MAXV){ fprintf(stderr,"K: arena pleine\n"); exit(1); }
+  if(np>=MAXV){ fprintf(stderr,"K: espace de valeurs plein\n"); exit(1); }
   V *v=&pool[sp][np++]; v->t=2; v->body=strdup(b); v->np=pn;
   for(int i=0;i<pn;i++) strcpy(v->prm[i],p[i]);
   return v;
@@ -30,7 +30,7 @@ static V *gcopy(V *v){
   if(!v || v==&zero) return v;
   int oi=(int)(v-pool[sp]);
   if(oi>=0 && oi<np && fwdmap[oi]) return fwdmap[oi];
-  if(np>=MAXV || nk+v->len>=MAXV){ fprintf(stderr,"K: arena pleine (GC)\n"); exit(1); }
+  if(np>=MAXV || nk+v->len>=MAXV){ fprintf(stderr,"K: espace de valeurs plein (GC)\n"); exit(1); }
   V *w=&pool[sp^1][np++]; *w=*v;
   if(oi>=0 && oi<np) fwdmap[oi]=w;
   if(v->t==1){
